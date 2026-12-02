@@ -209,12 +209,14 @@ export class FinancialQueryEngine {
           };
         } else {
           const due = AccountModel.getNextDueDate(acc);
+          const stmt = AccountModel.getNextStatementDate(acc);
           return {
             text: `For your **${acc.name}** (${acc.type}):\n\n` +
                   `• Outstanding Balance: **${AccountModel.formatCurrency(acc.currentOutstanding)}**\n` +
                   `• Available Credit: **${AccountModel.formatCurrency(acc.availableCredit)}** (Limit: ${AccountModel.formatCurrency(acc.creditLimit)})\n` +
                   `• Credit Utilization: **${acc.utilizationRate}%**${Number(acc.utilizationRate) > 30 ? ' ⚠️ (Above 30%)' : ''}\n` +
-                  `• Next Due Date: **${TransactionModel.formatDate(due.dateString)}** (every ${due.dueDay}th)`,
+                  `• Statement / Bill Generate Date: **${TransactionModel.formatDate(stmt.dateString)}** (every ${AccountModel.formatDayOrdinal(stmt.statementDay)})\n` +
+                  `• Next Due Date: **${TransactionModel.formatDate(due.dateString)}** (every ${AccountModel.formatDayOrdinal(due.dueDay)})`,
             type: 'credit_balance',
             data: acc
           };

@@ -141,6 +141,7 @@ export class AccountsView {
               ${creditAccounts.map(acc => {
                 const util = Number(acc.utilizationRate) || 0;
                 const dueInfo = AccountModel.getNextDueDate(acc);
+                const stmtInfo = AccountModel.getNextStatementDate(acc);
                 let dueBadge = '';
                 if (dueInfo.isOverdue) {
                   dueBadge = `<span class="badge badge-danger" style="padding:1px 5px; font-size: 0.65rem;">🚨 Overdue</span>`;
@@ -149,6 +150,9 @@ export class AccountsView {
                 } else if (dueInfo.isDueSoon) {
                   dueBadge = `<span class="badge badge-warning" style="padding:1px 5px; font-size: 0.65rem;">⏳ Due in ${dueInfo.daysUntilDue}d</span>`;
                 }
+                const stmtBadge = stmtInfo.isGeneratedToday
+                  ? `<span class="badge badge-subtle" style="padding:1px 5px; font-size: 0.65rem;">🧾 Bill Today</span>`
+                  : '';
                 return `
                   <div class="account-compact-row credit-row" data-account-id="${acc.id}">
                     <div class="acc-compact-left">
@@ -157,7 +161,7 @@ export class AccountsView {
                       </div>
                       <div class="acc-meta">
                         <div class="acc-name">${acc.name}</div>
-                        <div class="acc-type-text">${acc.type} • Due ${dueInfo.dueDay}th • <span class="${util > 30 ? 'text-red font-bold' : 'text-muted'}">${util}% util</span> ${dueBadge}</div>
+                        <div class="acc-type-text">${acc.type} • Bill Gen ${AccountModel.formatDayOrdinal(stmtInfo.statementDay)} • Due ${AccountModel.formatDayOrdinal(dueInfo.dueDay)} • <span class="${util > 30 ? 'text-red font-bold' : 'text-muted'}">${util}% util</span> ${stmtBadge} ${dueBadge}</div>
                       </div>
                     </div>
                     <div class="acc-compact-right">
@@ -200,6 +204,8 @@ export class AccountsView {
     if (!modalRoot) return;
 
     const isCredit = acc.category === 'credit';
+    const dueInfo = isCredit ? AccountModel.getNextDueDate(acc) : null;
+    const stmtInfo = isCredit ? AccountModel.getNextStatementDate(acc) : null;
 
     modalRoot.innerHTML = `
       <div class="modal-backdrop fade-in" id="acc-detail-backdrop">
@@ -240,8 +246,8 @@ export class AccountsView {
                 </div>
                 <div class="detail-meta-row" style="margin-top: 0.5rem;">
                   <span>Utilization: <strong>${acc.utilizationRate}%</strong></span>
-                  <span>Due Date: <strong>Every ${AccountModel.getNextDueDate(acc).dueDay}th (${TransactionModel.formatDate(AccountModel.getNextDueDate(acc).dateString)})</strong></span>
-                  <span>Billing Cycle: <strong>${acc.billingCycle || 'Monthly'}</strong></span>
+                  <span>Statement / Bill Generate Date: <strong>Every ${AccountModel.formatDayOrdinal(stmtInfo.statementDay)} (Next: ${TransactionModel.formatDate(stmtInfo.dateString)})</strong></span>
+                  <span>Due Date: <strong>Every ${AccountModel.formatDayOrdinal(dueInfo.dueDay)} (${TransactionModel.formatDate(dueInfo.dateString)})</strong></span>
                 </div>
               ` : `
                 <div class="detail-stat-row">
@@ -546,20 +552,29 @@ export class AccountsView {
                   <div class="form-compact-grid">
                     <div class="form-group" style="margin-bottom: 0;">
                       <label style="display: flex; justify-content: space-between; align-items: center;">
+                        <span>Statement / Bill Generate Date <span class="text-warning">*</span></span>
+                        <span class="text-xs text-muted">Recurring Monthly</span>
+                      </label>
+                      <select name="statementDay" class="form-input font-bold" id="acc-statement-day-select">
+                        <option value="">Select Bill Generate Day...</option>
+                        ${Array.from({length: 31}, (_, i) => i + 1).map(d => `
+                          <option value="${d}">${AccountModel.formatDayOrdinal(d)} of every month</option>
+                        `).join('')}
+                      </select>
+                      <span class="text-xs text-muted" style="display: block; margin-top: 2px;">Monthly date when your statement bill generates</span>
+                    </div>
+                    <div class="form-group" style="margin-bottom: 0;">
+                      <label style="display: flex; justify-content: space-between; align-items: center;">
                         <span>Payment Due Day <span class="text-warning">*</span></span>
                         <span class="text-xs text-muted">Recurring Monthly</span>
                       </label>
                       <select name="dueDay" class="form-input font-bold" id="acc-due-day-select">
                         <option value="">Select Due Day...</option>
                         ${Array.from({length: 31}, (_, i) => i + 1).map(d => `
-                          <option value="${d}">${d}${['st','nd','rd'][((d+90)%100-10)%10-1] || 'th'} of every month</option>
+                          <option value="${d}">${AccountModel.formatDayOrdinal(d)} of every month</option>
                         `).join('')}
                       </select>
                       <span class="text-xs text-muted" style="display: block; margin-top: 2px;">Reminds you 10 days before automatically every month</span>
-                    </div>
-                    <div class="form-group" style="margin-bottom: 0;">
-                      <label>Billing Cycle / Statement Date</label>
-                      <input type="text" name="billingCycle" class="form-input" placeholder="e.g. 15th of month">
                     </div>
                   </div>
                 </div>
@@ -648,13 +663,16 @@ export class AccountsView {
         if (openOutInput && (prefill.openingOutstanding !== undefined && prefill.openingOutstanding !== null)) {
           openOutInput.value = prefill.openingOutstanding;
         }
+        const stmtSelect = form.querySelector('#acc-statement-day-select');
+        if (stmtSelect) {
+          const parsedStmtDay = AccountModel.parseStatementDay(prefill);
+          stmtSelect.value = String(parsedStmtDay);
+        }
         const dueSelect = form.querySelector('#acc-due-day-select');
         if (dueSelect) {
           const parsedDay = AccountModel.parseDueDay(prefill);
           dueSelect.value = String(parsedDay);
         }
-        const billingInput = form.querySelector('input[name="billingCycle"]');
-        if (billingInput && prefill.billingCycle) billingInput.value = prefill.billingCycle;
       }
       if (prefill.category === 'debit') {
         const openBalInput = form.querySelector('input[name="openingBalance"]');
@@ -698,8 +716,10 @@ export class AccountsView {
       const rawLimit = formData.get('creditLimit');
       const limitVal = isCredit ? (rawLimit !== null && rawLimit !== '' ? Number(rawLimit) : 0) : 0;
 
+      const selectedStatementDay = parseInt(formData.get('statementDay'), 10) || AccountModel.parseStatementDay(prefill || {});
+      const statementDateStr = `${AccountModel.formatDayOrdinal(selectedStatementDay)} of month`;
       const selectedDueDay = parseInt(formData.get('dueDay'), 10) || AccountModel.parseDueDay(prefill || {});
-      const dueDateStr = `${selectedDueDay}th of month`;
+      const dueDateStr = `${AccountModel.formatDayOrdinal(selectedDueDay)} of month`;
 
       if (editAccountId) {
         const updatePayload = {
@@ -710,9 +730,11 @@ export class AccountsView {
           institution: formData.get('institution') || '',
           creditLimit: limitVal,
           openingOutstanding: isCredit ? (Number(formData.get('openingOutstanding')) || 0) : 0,
+          statementDay: selectedStatementDay,
+          statementDate: statementDateStr,
           dueDay: selectedDueDay,
           dueDate: dueDateStr,
-          billingCycle: formData.get('billingCycle') || '',
+          billingCycle: statementDateStr,
           description: formData.get('description') || ''
         };
 
@@ -735,9 +757,11 @@ export class AccountsView {
         institution: formData.get('institution') || '',
         creditLimit: limitVal,
         openingOutstanding: isCredit ? (Number(formData.get('openingOutstanding')) || 0) : 0,
+        statementDay: selectedStatementDay,
+        statementDate: statementDateStr,
         dueDay: selectedDueDay,
         dueDate: dueDateStr,
-        billingCycle: formData.get('billingCycle') || '',
+        billingCycle: statementDateStr,
         description: formData.get('description') || ''
       });
 

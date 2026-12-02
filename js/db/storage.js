@@ -441,8 +441,22 @@ export class StorageEngine {
       if (updateData.openingOutstanding !== undefined) {
         updated.openingOutstanding = round2(Number(updateData.openingOutstanding) || 0);
       }
+      if (updateData.statementDay !== undefined) {
+        updated.statementDay = parseInt(updateData.statementDay, 10) || AccountModel.parseStatementDay(updateData);
+      }
+      if (updateData.statementDate !== undefined) {
+        updated.statementDate = updateData.statementDate;
+        if (updateData.statementDay === undefined) {
+          updated.statementDay = AccountModel.parseStatementDay({ statementDate: updateData.statementDate });
+        }
+      }
       if (updateData.billingCycle !== undefined) {
         updated.billingCycle = updateData.billingCycle;
+        if (updateData.statementDay === undefined && updateData.statementDate === undefined) {
+          updated.statementDay = AccountModel.parseStatementDay({ billingCycle: updateData.billingCycle });
+        }
+      } else if (updateData.statementDay !== undefined && updated.statementDay) {
+        updated.billingCycle = `${AccountModel.formatDayOrdinal(updated.statementDay)} of month`;
       }
       if (updateData.dueDay !== undefined) {
         updated.dueDay = parseInt(updateData.dueDay, 10) || AccountModel.parseDueDay(updateData);
@@ -693,11 +707,12 @@ export class StorageEngine {
       ? Number(((savingsThisMonth / thisMonthIncome) * 100).toFixed(1))
       : 0;
 
-    // Upcoming credit card payments with dynamic recurring monthly due calculation
+    // Upcoming credit card payments with dynamic recurring monthly due & statement calculation
     const upcomingPayments = creditAccounts
       .filter(a => (a.currentOutstanding || 0) > 0)
       .map(a => {
         const dueInfo = AccountModel.getNextDueDate(a, now);
+        const stmtInfo = AccountModel.getNextStatementDate(a, now);
         return {
           id: a.id,
           accountName: a.name,
@@ -708,7 +723,12 @@ export class StorageEngine {
           isOverdue: dueInfo.isOverdue,
           isDueToday: dueInfo.isDueToday,
           isDueSoon: dueInfo.isDueSoon,
-          billingCycle: a.billingCycle || `${dueInfo.dueDay}th of month`
+          statementDay: stmtInfo.statementDay,
+          statementDate: stmtInfo.dateString,
+          lastStatementDate: stmtInfo.lastDateString,
+          daysUntilStatement: stmtInfo.daysUntilStatement,
+          isStatementToday: stmtInfo.isGeneratedToday,
+          billingCycle: a.billingCycle || `${AccountModel.formatDayOrdinal(stmtInfo.statementDay)} of month`
         };
       })
       .sort((a, b) => a.daysUntilDue - b.daysUntilDue);
@@ -831,7 +851,9 @@ export class StorageEngine {
         outstanding: a.category === 'credit' ? a.currentOutstanding : undefined,
         availableCredit: a.category === 'credit' ? a.availableCredit : undefined,
         limit: a.category === 'credit' ? a.creditLimit : undefined,
-        utilizationRate: a.category === 'credit' ? a.utilizationRate : undefined
+        utilizationRate: a.category === 'credit' ? a.utilizationRate : undefined,
+        statementDay: a.category === 'credit' ? AccountModel.parseStatementDay(a) : undefined,
+        dueDay: a.category === 'credit' ? AccountModel.parseDueDay(a) : undefined
       })),
       categories: categories.map(c => c.name),
       recentTransactions: recentTx,

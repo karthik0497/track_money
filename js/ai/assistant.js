@@ -379,7 +379,10 @@ export class AssistantCoordinator {
       openingOutstanding: 0,
       currentOutstanding: 0,
       availableCredit: isCredit ? (nluResult.amount || 0) : 0,
+      statementDay: isCredit ? 1 : undefined,
+      statementDate: isCredit ? '1st of month' : '',
       billingCycle: isCredit ? '1st of month' : '',
+      dueDay: isCredit ? 20 : undefined,
       dueDate: isCredit ? '20th of month' : '',
       description: `Created via AI Assistant: "${rawUtterance}"`,
       aiAuditId: audit.id
@@ -435,7 +438,10 @@ export class AssistantCoordinator {
       openingOutstanding: 0,
       currentOutstanding: 0,
       availableCredit: isCredit ? (nluResult.amount || 0) : 0,
+      statementDay: isCredit ? 1 : undefined,
+      statementDate: isCredit ? '1st of month' : '',
       billingCycle: isCredit ? '1st of month' : '',
+      dueDay: isCredit ? 20 : undefined,
       dueDate: isCredit ? '20th of month' : '',
       description: `Created via AI Assistant: "${rawUtterance}"`,
       aiAuditId: audit.id

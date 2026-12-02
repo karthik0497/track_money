@@ -42,6 +42,11 @@ export class AccountModel {
         createdAt: new Date().toISOString()
       };
     } else {
+      const dueDay = AccountModel.parseDueDay(data);
+      const statementDay = AccountModel.parseStatementDay(data);
+      const statementOrd = `${AccountModel.formatDayOrdinal(statementDay)} of month`;
+      const dueOrd = `${AccountModel.formatDayOrdinal(dueDay)} of month`;
+
       return {
         id,
         name: data.name.trim(),
@@ -51,9 +56,11 @@ export class AccountModel {
         openingOutstanding: Number(data.openingOutstanding) || 0,
         currentOutstanding: Number(data.openingOutstanding) || 0,
         availableCredit: Math.max(0, (Number(data.creditLimit) || 0) - (Number(data.openingOutstanding) || 0)),
-        billingCycle: data.billingCycle || '1st of month',
-        dueDay: AccountModel.parseDueDay(data),
-        dueDate: data.dueDate || `${AccountModel.parseDueDay(data)}th of month`,
+        statementDay,
+        statementDate: data.statementDate || statementOrd,
+        billingCycle: data.billingCycle || data.statementDate || statementOrd,
+        dueDay,
+        dueDate: data.dueDate || dueOrd,
         interestRate: Number(data.interestRate) || 0,
         currency: data.currency || 'INR',
         description: data.description || '',
@@ -64,28 +71,112 @@ export class AccountModel {
     }
   }
 
-  static parseDueDay(account) {
-    if (!account) return 20;
-    if (account.dueDay && Number(account.dueDay) >= 1 && Number(account.dueDay) <= 31) {
-      return Number(account.dueDay);
+  static formatDayOrdinal(day) {
+    const d = parseInt(day, 10);
+    if (!Number.isFinite(d) || d < 1 || d > 31) return String(day ?? '');
+    const mod100 = d % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${d}th`;
+    switch (d % 10) {
+      case 1: return `${d}st`;
+      case 2: return `${d}nd`;
+      case 3: return `${d}rd`;
+      default: return `${d}th`;
     }
-    const dueStr = String(account.dueDate || '').trim();
-    if (dueStr) {
-      const isoMatch = dueStr.match(/^\d{4}-\d{2}-(\d{1,2})/);
+  }
+
+  static _formatLocalYMD(date) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  static _parseDay(explicitDay, dateStr, fallback) {
+    const numDay = Number(explicitDay);
+    if (Number.isInteger(numDay) && numDay >= 1 && numDay <= 31) {
+      return numDay;
+    }
+    const rawStr = String(dateStr || '').trim();
+    if (rawStr) {
+      const isoMatch = rawStr.match(/^\d{4}-\d{2}-(\d{1,2})/);
       if (isoMatch) {
-        return parseInt(isoMatch[1], 10);
+        const d = parseInt(isoMatch[1], 10);
+        if (d >= 1 && d <= 31) return d;
       }
-      const numMatch = dueStr.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/i);
+      const numMatch = rawStr.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/i);
       if (numMatch) {
         const d = parseInt(numMatch[1], 10);
         if (d >= 1 && d <= 31) return d;
       }
-      const parsedDate = new Date(dueStr);
+      const parsedDate = new Date(rawStr);
       if (!isNaN(parsedDate.getTime())) {
         return parsedDate.getDate();
       }
     }
-    return 20;
+    return fallback;
+  }
+
+  static parseDueDay(account) {
+    if (!account) return 20;
+    return AccountModel._parseDay(account.dueDay, account.dueDate, 20);
+  }
+
+  static parseStatementDay(account) {
+    if (!account) return 1;
+    return AccountModel._parseDay(account.statementDay, account.statementDate || account.billingCycle, 1);
+  }
+
+  /**
+   * Calculates the Next Statement / Bill Generate Date for a credit account.
+   * Automatically rolls over monthly without manual updates.
+   */
+  static getNextStatementDate(account, referenceDate = new Date()) {
+    const statementDay = this.parseStatementDay(account);
+    const now = new Date(referenceDate);
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const todayDate = now.getDate();
+
+    let targetYear = year;
+    let targetMonth = month;
+    if (todayDate > statementDay) {
+      targetMonth = month + 1;
+      if (targetMonth > 11) {
+        targetMonth = 0;
+        targetYear = year + 1;
+      }
+    }
+
+    const daysInTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+    const validDay = Math.min(statementDay, daysInTargetMonth);
+    const nextStatementDate = new Date(targetYear, targetMonth, validDay, 23, 59, 59);
+    const todayMidnight = new Date(year, month, todayDate);
+    const stmtMidnight = new Date(targetYear, targetMonth, validDay);
+    const daysUntilStatement = Math.round((stmtMidnight.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24));
+
+    const daysInThisMonth = new Date(year, month + 1, 0).getDate();
+    const validThisMonthDay = Math.min(statementDay, daysInThisMonth);
+    let lastYear = year;
+    let lastMonth = month;
+    let lastDay = validThisMonthDay;
+    if (todayDate < validThisMonthDay) {
+      lastMonth = month - 1;
+      if (lastMonth < 0) {
+        lastMonth = 11;
+        lastYear = year - 1;
+      }
+      lastDay = Math.min(statementDay, new Date(lastYear, lastMonth + 1, 0).getDate());
+    }
+
+    return {
+      date: nextStatementDate,
+      dateString: AccountModel._formatLocalYMD(stmtMidnight),
+      lastDateString: AccountModel._formatLocalYMD(new Date(lastYear, lastMonth, lastDay)),
+      statementDay: validDay,
+      daysUntilStatement,
+      isGeneratedToday: daysUntilStatement === 0,
+      isGeneratingSoon: daysUntilStatement >= 0 && daysUntilStatement <= 5
+    };
   }
 
   /**
@@ -124,7 +215,7 @@ export class AccountModel {
 
     return {
       date: nextDueDate,
-      dateString: nextDueDate.toISOString().split('T')[0],
+      dateString: AccountModel._formatLocalYMD(dueMidnight),
       dueDay: validDay,
       daysUntilDue,
       isOverdue: daysUntilDue < 0,

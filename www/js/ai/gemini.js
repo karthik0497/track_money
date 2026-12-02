@@ -161,7 +161,7 @@ export class GeminiService {
     const utilRate = context?.overallCreditUtilization ?? 0;
 
     const accountsStr = (context?.accounts || [])
-      .map(a => `- ${a.name} (${a.type}): ${a.category === 'debit' ? `Bal ${currency}${a.balance}` : `Debt ${currency}${a.outstanding} / Limit ${currency}${a.limit} (Avail ${currency}${a.availableCredit}, ${a.utilizationRate}% util)`}`)
+      .map(a => `- ${a.name} (${a.type}): ${a.category === 'debit' ? `Bal ${currency}${a.balance}` : `Debt ${currency}${a.outstanding} / Limit ${currency}${a.limit} (Avail ${currency}${a.availableCredit}, ${a.utilizationRate}% util, Bill Gen ${AccountModel.formatDayOrdinal(a.statementDay || 1)}, Due ${AccountModel.formatDayOrdinal(a.dueDay || 20)})`}`)
       .join('\n');
 
     const catSpendingStr = Object.entries(context?.categorySpending || {})
@@ -383,20 +383,29 @@ ${recentTxStr}
 
     if (actionType === 'create_account') {
       const isCredit = params.category === 'credit' || (params.type && (params.type.includes('Credit') || params.type.includes('BNPL')));
+      const parsedStatementDay = params.statementDay
+        ? parseInt(params.statementDay, 10)
+        : AccountModel.parseStatementDay({ statementDate: params.statementDate, billingCycle: params.billingCycle });
+      const parsedDueDay = params.dueDay
+        ? parseInt(params.dueDay, 10)
+        : AccountModel.parseDueDay({ dueDate: params.dueDate });
       const accData = {
         name: params.name,
         category: isCredit ? 'credit' : (params.category || 'debit'),
         type: params.type || (isCredit ? 'Credit Card' : 'Bank Account'),
         openingBalance: params.openingBalance || 0,
         creditLimit: params.creditLimit || 0,
-        dueDay: params.dueDay ? parseInt(params.dueDay, 10) : (params.dueDate ? AccountModel.parseDueDay({ dueDate: params.dueDate }) : 20),
-        dueDate: params.dueDate || `${params.dueDay || 20}th of month`
+        statementDay: parsedStatementDay,
+        statementDate: params.statementDate || `${AccountModel.formatDayOrdinal(parsedStatementDay)} of month`,
+        billingCycle: params.billingCycle || params.statementDate || `${AccountModel.formatDayOrdinal(parsedStatementDay)} of month`,
+        dueDay: parsedDueDay,
+        dueDate: params.dueDate || `${AccountModel.formatDayOrdinal(parsedDueDay)} of month`
       };
       const created = AccountModel.create(accData);
       await storage.put('accounts', created);
       return {
         success: true,
-        message: `Created new ${created.type} account "${created.name}"${isCredit ? ` (Due on ${created.dueDay}th of every month)` : ''}!`
+        message: `Created new ${created.type} account "${created.name}"${isCredit ? ` (Bill Gen ${AccountModel.formatDayOrdinal(created.statementDay)}, Due ${AccountModel.formatDayOrdinal(created.dueDay)} of every month)` : ''}!`
       };
     }
 

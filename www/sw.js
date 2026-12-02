@@ -1,5 +1,5 @@
 // Track-Money Service Worker for 100% Offline Capability & Hybrid App PWA
-const CACHE_NAME = 'track-money-v12';
+const CACHE_NAME = 'track-money-v13';
 
 const ASSETS = [
   './',

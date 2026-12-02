@@ -189,7 +189,7 @@ export class DashboardView {
                           <span class="badge ${badgeClass}" style="font-size: 0.65rem; padding: 1px 6px;">${badgeText}</span>
                         </div>
                         <div class="bill-due text-xs text-muted" style="margin-top: 2px;">
-                          Due: <strong style="color: var(--text-main);">${TransactionModel.formatDate(bill.dueDate)}</strong> (every ${bill.dueDay}th of month)
+                          Bill Gen: <strong style="color: var(--text-main);">${AccountModel.formatDayOrdinal(bill.statementDay)}</strong> (${TransactionModel.formatDate(bill.statementDate)}) • Due: <strong style="color: var(--text-main);">${TransactionModel.formatDate(bill.dueDate)}</strong> (every ${AccountModel.formatDayOrdinal(bill.dueDay)})
                         </div>
                       </div>
                       <div class="bill-action" style="display: flex; align-items: center; gap: 8px;">

@@ -747,9 +747,126 @@ test('10. GeminiService system prompt grounding & executeAction validation', asy
 });
 
 // ============================================================================
-// 11. VERIFY ORIGINAL BACKUP JSON FILE WAS NEVER MODIFIED
+// 11. CREDIT CARD STATEMENT / BILL GENERATE DATE & DUE DATE
 // ============================================================================
-test('11. Original track_money_backup_2026-11-16.json remains 100% unmodified', () => {
+test('11. Credit card statement bill generate date parsing, rollover & persistence', async () => {
+  // Ordinal formatting
+  assert.equal(AccountModel.formatDayOrdinal(1), '1st');
+  assert.equal(AccountModel.formatDayOrdinal(2), '2nd');
+  assert.equal(AccountModel.formatDayOrdinal(3), '3rd');
+  assert.equal(AccountModel.formatDayOrdinal(11), '11th');
+  assert.equal(AccountModel.formatDayOrdinal(12), '12th');
+  assert.equal(AccountModel.formatDayOrdinal(13), '13th');
+  assert.equal(AccountModel.formatDayOrdinal(21), '21st');
+  assert.equal(AccountModel.formatDayOrdinal(22), '22nd');
+  assert.equal(AccountModel.formatDayOrdinal(23), '23rd');
+  assert.equal(AccountModel.formatDayOrdinal(31), '31st');
+
+  // Legacy & explicit parsing
+  assert.equal(AccountModel.parseStatementDay({ statementDay: 14 }), 14);
+  assert.equal(AccountModel.parseStatementDay({ statementDate: '2026-11-05' }), 5);
+  assert.equal(AccountModel.parseStatementDay({ billingCycle: '24' }), 24);
+  assert.equal(AccountModel.parseStatementDay({ billingCycle: '1st of month' }), 1);
+  assert.equal(AccountModel.parseStatementDay({}), 1);
+
+  // Next statement date calculation & month rollover + short month clamping
+  const card = AccountModel.create({
+    name: 'Test Axis Card',
+    category: 'credit',
+    type: 'Credit Card',
+    creditLimit: 100000,
+    openingOutstanding: 5000,
+    statementDay: 15,
+    dueDay: 5
+  });
+  assert.equal(card.statementDay, 15);
+  assert.equal(card.statementDate, '15th of month');
+  assert.equal(card.billingCycle, '15th of month');
+  assert.equal(card.dueDay, 5);
+  assert.equal(card.dueDate, '5th of month');
+
+  // Before statement day (Nov 10 -> next Nov 15, last Oct 15)
+  const beforeStmt = AccountModel.getNextStatementDate(card, new Date(2026, 10, 10, 12, 0, 0));
+  assert.equal(beforeStmt.dateString, '2026-11-15');
+  assert.equal(beforeStmt.lastDateString, '2026-10-15');
+  assert.equal(beforeStmt.daysUntilStatement, 5);
+  assert.equal(beforeStmt.isGeneratedToday, false);
+
+  // On statement day (Nov 15 -> today Nov 15)
+  const onStmt = AccountModel.getNextStatementDate(card, new Date(2026, 10, 15, 12, 0, 0));
+  assert.equal(onStmt.dateString, '2026-11-15');
+  assert.equal(onStmt.daysUntilStatement, 0);
+  assert.equal(onStmt.isGeneratedToday, true);
+
+  // After statement day (Nov 18 -> next Dec 15, last Nov 15)
+  const afterStmt = AccountModel.getNextStatementDate(card, new Date(2026, 10, 18, 12, 0, 0));
+  assert.equal(afterStmt.dateString, '2026-12-15');
+  assert.equal(afterStmt.lastDateString, '2026-11-15');
+
+  // Day 31 clamping in February 2026 (28 days)
+  const endMonthCard = AccountModel.create({
+    name: 'MonthEnd Card',
+    category: 'credit',
+    creditLimit: 50000,
+    statementDay: 31,
+    dueDay: 20
+  });
+  const febStmt = AccountModel.getNextStatementDate(endMonthCard, new Date(2026, 1, 10, 12, 0, 0));
+  assert.equal(febStmt.dateString, '2026-02-28');
+  assert.equal(febStmt.statementDay, 28);
+
+  // Storage persistence: updateAccount & getDashboardMetrics & AI context & Gemini executeAction
+  const storage = await createSeededStorage();
+  const HDFC_CC = 'acc_1791686819170_3u8q7';
+  const updated = await storage.updateAccount(HDFC_CC, {
+    statementDay: 18,
+    statementDate: '18th of month',
+    dueDay: 6,
+    dueDate: '6th of month'
+  });
+  assert.equal(updated.statementDay, 18);
+  assert.equal(updated.statementDate, '18th of month');
+  assert.equal(updated.billingCycle, '18th of month');
+  assert.equal(updated.dueDay, 6);
+
+  const persisted = await storage.get('accounts', HDFC_CC);
+  assert.equal(persisted.statementDay, 18);
+  assert.equal(persisted.statementDate, '18th of month');
+
+  const metrics = await storage.getDashboardMetrics(TEST_REF_DATE);
+  const hdfcDue = metrics.upcomingPayments.find(p => p.id === HDFC_CC);
+  assert.ok(hdfcDue, 'HDFC should appear in upcomingPayments');
+  assert.equal(hdfcDue.statementDay, 18);
+  assert.equal(hdfcDue.statementDate, '2026-11-18');
+  assert.equal(hdfcDue.daysUntilStatement, 1);
+
+  const aiCtx = await storage.getFinancialContextForAI();
+  const hdfcCtx = aiCtx.accounts.find(a => a.name === 'HDFC');
+  assert.equal(hdfcCtx.statementDay, 18);
+  assert.equal(hdfcCtx.dueDay, 6);
+
+  const prompt = GeminiService.buildSystemPrompt(aiCtx);
+  assert.ok(prompt.includes('Bill Gen 18th, Due 6th'), 'System prompt should include credit card statement & due days');
+
+  const gemRes = await GeminiService.executeAction({
+    action: 'create_account',
+    parameters: {
+      name: 'AI Kotak Card',
+      category: 'credit',
+      type: 'Credit Card',
+      creditLimit: 80000,
+      statementDay: 12,
+      dueDay: 2
+    }
+  }, storage);
+  assert.equal(gemRes.success, true);
+  assert.ok(gemRes.message.includes('Bill Gen 12th, Due 2nd'));
+});
+
+// ============================================================================
+// 12. VERIFY ORIGINAL BACKUP JSON FILE WAS NEVER MODIFIED
+// ============================================================================
+test('12. Original track_money_backup_2026-11-16.json remains 100% unmodified', () => {
   const afterRaw = fs.readFileSync(BACKUP_PATH, 'utf8');
   const afterHash = crypto.createHash('sha256').update(afterRaw).digest('hex');
   assert.equal(afterHash, ORIGINAL_BACKUP_HASH, 'Original backup JSON file must NOT be modified');
